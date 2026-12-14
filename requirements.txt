@@ -1,6 +1,0 @@
-fastapi
-python-dotenv
-google-genai
-youtube-transcript-api
-yt-dlp
-requests

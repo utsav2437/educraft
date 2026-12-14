@@ -8,10 +8,13 @@ import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Switch } from "./ui/switch";
 import { toast } from "sonner";
+import { apiUrl } from "../lib/api";
 
 export default function VideoInput() {
   const navigate = useNavigate();
   const [videoUrl, setVideoUrl] = useState("");
+  const [transcript, setTranscript] = useState("");
+  const [questions, setQuestions] = useState([]);
   const [isLiveMode, setIsLiveMode] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
@@ -43,13 +46,15 @@ export default function VideoInput() {
             const liveText = event.results[0][0].transcript;
             console.log("Live transcript generated:", liveText);
             toast.success("Live transcript generated!");
+            setTranscript(liveText);
+            navigate("/transcript", { state: { transcript: liveText } });
           };
           recognition.start();
         } else {
           toast.error("Speech recognition not supported");
         }
       } else if (videoUrl) {
-        const res = await fetch("http://localhost:8000/transcript", {
+        const res = await fetch(apiUrl("/transcript"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url: videoUrl })
@@ -58,11 +63,31 @@ export default function VideoInput() {
         const data = await res.json();
         console.log("Transcript:", data.transcript);
         fetchedTranscript = data.transcript;
+        setTranscript(fetchedTranscript);
+        toast.success("Transcript generated successfully!");
+        navigate("/transcript", { state: { transcript: fetchedTranscript } });
       }
-      toast.success("Transcript generated successfully!");
-      navigate("/transcript", { state: { transcript: fetchedTranscript } });
     } catch (err) {
       toast.error("Failed to generate transcript");
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const generateQuestions = async () => {
+    setIsProcessing(true);
+    try {
+      const res = await fetch(apiUrl("/questions"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: transcript })
+      });
+
+      const data = await res.json();
+      setQuestions(JSON.parse(data.questions));
+      toast.success("Questions generated successfully!");
+    } catch (err) {
+      toast.error("Failed to generate questions");
     } finally {
       setIsProcessing(false);
     }
@@ -197,56 +222,118 @@ export default function VideoInput() {
           </CardContent>
         </Card>
 
-        {/* Generate Button */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.5 }}
-        >
-          <Card className="bg-gradient-to-br from-purple-500 to-blue-600 text-white border-0">
-            <CardContent className="p-6">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-4">
-                  <div className="w-12 h-12 bg-white/20 rounded-lg flex items-center justify-center">
-                    <Sparkles className="text-white" size={24} />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-lg">Ready to Generate?</h3>
-                    <p className="text-purple-100 text-sm">
-                      {videoUrl || uploadedFile
-                        ? "Click below to extract transcript and key concepts"
-                        : "Provide a video to get started"}
-                    </p>
-                  </div>
+        {/* Transcript Display */}
+        {transcript && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.4 }}
+            className="mb-6"
+          >
+            <Card>
+              <CardHeader>
+                <CardTitle>Transcript</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="h-40 overflow-y-scroll border p-2 rounded-lg">
+                  <p>{transcript}</p>
                 </div>
                 <Button
-                  size="lg"
-                  onClick={handleGenerateTranscript}
-                  disabled={(!videoUrl && !uploadedFile) || isProcessing}
-                  className="bg-white text-purple-600 hover:bg-gray-100"
+                  onClick={generateQuestions}
+                  disabled={isProcessing}
+                  className="mt-4"
                 >
-                  {isProcessing ? (
-                    <>
-                      <motion.div
-                        animate={{ rotate: 360 }}
-                        transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
-                        className="mr-2"
-                      >
-                        <Sparkles size={20} />
-                      </motion.div>
-                      Processing...
-                    </>
-                  ) : (
-                    <>
-                      Generate Transcript
-                      <ArrowRight className="ml-2" size={20} />
-                    </>
-                  )}
+                  Generate Questions
                 </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </motion.div>
+              </CardContent>
+            </Card>
+          </motion.div>
+        )}
+
+        {/* Questions Display */}
+        {questions.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.5 }}
+            className="mb-6"
+          >
+            <Card>
+              <CardHeader>
+                <CardTitle>Generated Questions</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-4">
+                  {questions.map((q: any, i: number) => (
+                    <div key={i} className="border p-4 rounded-lg">
+                      <p className="font-medium">{q.question}</p>
+                      {q.options && (
+                        <ul className="mt-2 space-y-1">
+                          {q.options.map((opt: string, j: number) => (
+                            <li key={j} className="text-sm">{opt}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          </motion.div>
+        )}
+
+        {/* Generate Button */}
+        {!transcript && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.5 }}
+          >
+            <Card className="bg-gradient-to-br from-purple-500 to-blue-600 text-white border-0">
+              <CardContent className="p-6">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-4">
+                    <div className="w-12 h-12 bg-white/20 rounded-lg flex items-center justify-center">
+                      <Sparkles className="text-white" size={24} />
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-lg">Ready to Generate?</h3>
+                      <p className="text-purple-100 text-sm">
+                        {videoUrl || uploadedFile
+                          ? "Click below to extract transcript and key concepts"
+                          : "Provide a video to get started"}
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    size="lg"
+                    onClick={handleGenerateTranscript}
+                    disabled={(!videoUrl && !uploadedFile) || isProcessing}
+                    className="bg-white text-purple-600 hover:bg-gray-100"
+                  >
+                    {isProcessing ? (
+                      <>
+                        <motion.div
+                          animate={{ rotate: 360 }}
+                          transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
+                          className="mr-2"
+                        >
+                          <Sparkles size={20} />
+                        </motion.div>
+                        Processing...
+                      </>
+                    ) : (
+                      <>
+                        Generate Transcript
+                        <ArrowRight className="ml-2" size={20} />
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </motion.div>
+        )}
       </motion.div>
     </div>
   );

@@ -1,6 +1,6 @@
 import os
 from google import genai
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, APIRouter, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from youtube_transcript_api import YouTubeTranscriptApi, TranscriptsDisabled
@@ -36,6 +36,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Routes are defined on a router and mounted twice:
+#   /        -> local dev and the Chrome extension (localhost:8000/...)
+#   /api     -> public path on Vercel services (same-origin /api/...)
+router = APIRouter()
+
 class VideoInput(BaseModel):
     url: str
 
@@ -46,7 +51,7 @@ class PerformanceData(BaseModel):
     score: int
     total: int
 
-@app.get("/")
+@router.get("/")
 def home():
     return {"message": "Backend running 🚀"}
 
@@ -73,7 +78,7 @@ def _join_transcript_snippets(snippets):
             parts.append(str(text).strip())
     return " ".join([p for p in parts if p]).strip()
 
-@app.post("/transcript")
+@router.post("/transcript")
 def extract_transcript(data: VideoInput):
     try:
         video_id = get_video_id(data.url)
@@ -306,7 +311,7 @@ def extract_transcript(data: VideoInput):
         print("ERROR IN EXTRACT_TRANSCRIPT:", str(e))
         return {"error": "Could not extract transcript: " + str(e)}
 
-@app.post("/concepts")
+@router.post("/concepts")
 def extract_concepts(data: TextData):
     try:
         prompt = f"Extract key concepts from this text as a comma separated list:\n{data.text}"
@@ -318,7 +323,7 @@ def extract_concepts(data: TextData):
             raise HTTPException(status_code=429, detail="Gemini API rate limit exceeded. Please wait a few seconds and try again.")
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/questions")
+@router.post("/questions")
 def generate_questions(data: dict):
     text = data.get("text", "")
 
@@ -392,7 +397,7 @@ def generate_questions_rag(db):
     except Exception as e:
         return {"error": str(e)}
 
-@app.post("/performance")
+@router.post("/performance")
 def track_performance(data: PerformanceData):
     percentage = (data.score / data.total) * 100 if data.total > 0 else 0
     feedback = "Focus more on hard questions" if percentage < 70 else "Great job! You've mastered this topic."
@@ -408,4 +413,8 @@ def create_vector_db(text):
 
     db = Chroma.from_texts(chunks, OpenAIEmbeddings())
     return db
+
+# Mount the same API at both path layouts.
+app.include_router(router)
+app.include_router(router, prefix="/api")
 

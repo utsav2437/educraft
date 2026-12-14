@@ -1,23 +1,31 @@
-import { useState } from "react";
-import { useNavigate } from "react-router";
+import { useState, useEffect } from "react";
+import { useNavigate, useLocation } from "react-router";
 import { Brain, ArrowRight } from "lucide-react";
 import { motion } from "motion/react";
 import { Card, CardContent } from "./ui/card";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { apiUrl } from "../lib/api";
 
 export default function QuestionGeneration() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [questions, setQuestions] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   
   const [videoUrl, setVideoUrl] = useState("");
-  const [transcript, setTranscript] = useState("");
+  const [transcript, setTranscript] = useState(location?.state?.transcript || "");
+
+  useEffect(() => {
+    if (transcript && questions.length === 0) {
+      generateQuestions(transcript);
+    }
+  }, []);
 
   const generateTranscript = async () => {
     setLoading(true);
     try {
-      const res = await fetch("http://localhost:8000/transcript", {
+      const res = await fetch(apiUrl("/transcript"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -34,26 +42,46 @@ export default function QuestionGeneration() {
     }
   };
 
-  const generateQuestions = async () => {
+  const generateQuestions = async (textToUse = transcript) => {
+    if (!textToUse) return;
     setLoading(true);
     try {
-      const res = await fetch("http://localhost:8000/questions", {
+      const res = await fetch(apiUrl("/questions"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: transcript })
+        body: JSON.stringify({ text: textToUse })
       });
 
       const data = await res.json();
-      setQuestions(JSON.parse(data.questions));
-    } catch (e) {
+
+      if (!res.ok) {
+        alert("Error: " + (data.detail || data.error || "Unknown server error"));
+        return;
+      }
+
+      let parsedQuestions = typeof data.questions === "string" 
+        ? JSON.parse(data.questions) 
+        : data.questions;
+
+      if (parsedQuestions && parsedQuestions.questions) {
+        parsedQuestions = parsedQuestions.questions;
+      }
+
+      if (!Array.isArray(parsedQuestions)) {
+        throw new Error("Received invalid format from AI: " + JSON.stringify(parsedQuestions));
+      }
+
+      setQuestions(parsedQuestions);
+    } catch (e: any) {
       console.error(e);
+      alert("Error generating questions: " + e.message);
     } finally {
       setLoading(false);
     }
   };
 
   const handleStartPractice = () => {
-    navigate("/practice");
+    navigate("/practice", { state: { questions } });
   };
 
   return (
@@ -71,13 +99,17 @@ export default function QuestionGeneration() {
         </div>
 
         <div className="mb-8 space-y-4">
-          <Input
-            placeholder="Paste YouTube link..."
-            onChange={(e) => setVideoUrl(e.target.value)}
-          />
-          <Button onClick={generateTranscript} disabled={loading || !videoUrl}>
-            Generate Transcript
-          </Button>
+          {!location?.state?.transcript && (
+            <>
+              <Input
+                placeholder="Paste YouTube link..."
+                onChange={(e) => setVideoUrl(e.target.value)}
+              />
+              <Button onClick={generateTranscript} disabled={loading || !videoUrl}>
+                Generate Transcript
+              </Button>
+            </>
+          )}
 
           {transcript && (
             <>
@@ -86,7 +118,7 @@ export default function QuestionGeneration() {
               </div>
               
               <Button 
-                onClick={generateQuestions} 
+                onClick={() => generateQuestions(transcript)} 
                 disabled={loading}
                 className="bg-blue-600 hover:bg-blue-700 text-white w-full"
               >
@@ -99,7 +131,17 @@ export default function QuestionGeneration() {
         <div className="space-y-4 mb-8">
           {questions.map((q, i) => (
             <div key={i} className="p-4 border rounded-lg bg-white shadow-sm">
-              <p className="mb-3"><strong className="text-blue-700">{q.type}</strong>: {q.question}</p>
+              <div className="flex items-center gap-2 mb-3">
+                <span className={`px-2 py-1 rounded text-xs font-bold text-white ${
+                  q.difficulty === 'Easy' ? 'bg-green-500' : 
+                  q.difficulty === 'Medium' ? 'bg-yellow-500' : 
+                  q.difficulty === 'Hard' ? 'bg-red-500' : 'bg-blue-500'
+                }`}>
+                  {q.difficulty || "General"}
+                </span>
+                <strong className="text-blue-700">{q.type}</strong>
+              </div>
+              <p className="mb-4 text-gray-800 font-medium">{q.question}</p>
 
               {q.options && q.options.map((opt: string, j: number) => (
                 <button key={j} className="block border p-2 mt-2 rounded bg-gray-50 hover:bg-gray-100 text-left w-full transition-colors text-sm text-gray-800">

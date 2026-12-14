@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useLocation } from "react-router";
 import { Clock, ChevronLeft, ChevronRight, CheckCircle2, Flag, Flame, Trophy, Star } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
@@ -8,8 +8,9 @@ import { Progress } from "./ui/progress";
 import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import { Label } from "./ui/label";
 import { Textarea } from "./ui/textarea";
+import { apiUrl } from "../lib/api";
 
-const practiceQuestions = [
+const mockPracticeQuestions = [
   {
     id: 1,
     question: "What is Machine Learning?",
@@ -60,6 +61,9 @@ const practiceQuestions = [
 
 export default function PracticeTest() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const practiceQuestions = location?.state?.questions || mockPracticeQuestions;
+  
   const [currentQuestion, setCurrentQuestion] = useState(0);
   const [answers, setAnswers] = useState<{ [key: number]: any }>({});
   const [flagged, setFlagged] = useState<Set<number>>(new Set());
@@ -135,10 +139,10 @@ export default function PracticeTest() {
 
   const calculateScore = () => {
     let score = 0;
-    practiceQuestions.forEach((q, i) => {
+    practiceQuestions.forEach((q: any, i: number) => {
       // Basic checking. Real app might need advanced string matching for text answers
       if (typeof answers[i] === "string" && 
-          answers[i].toLowerCase().trim() === q.answer.toLowerCase().trim()) {
+          answers[i].toLowerCase().trim() === (q.answer || "").toLowerCase().trim()) {
         score++;
       }
     });
@@ -148,7 +152,7 @@ export default function PracticeTest() {
   const handleSubmit = async () => {
     const score = calculateScore();
     try {
-      const res = await fetch("http://localhost:8000/performance", {
+      const res = await fetch(apiUrl("/performance"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ score, total: practiceQuestions.length })
@@ -233,7 +237,7 @@ export default function PracticeTest() {
         <Card className="mb-6">
           <CardContent className="p-4">
             <div className="flex gap-2 flex-wrap">
-              {practiceQuestions.map((_, index) => (
+              {practiceQuestions.map((_: any, index: number) => (
                 <motion.button
                   key={index}
                   whileHover={{ scale: 1.1 }}
@@ -276,8 +280,8 @@ export default function PracticeTest() {
                     {question.question}
                   </CardTitle>
                   <div className="flex gap-2 ml-4">
-                    <span className={`px-3 py-1 rounded-full text-sm font-medium ${difficultyColors[question.difficulty as keyof typeof difficultyColors]}`}>
-                      {question.difficulty.charAt(0).toUpperCase() + question.difficulty.slice(1)}
+                    <span className={`px-3 py-1 rounded-full text-sm font-medium ${difficultyColors[(question.difficulty?.toLowerCase() || 'medium') as keyof typeof difficultyColors] || "bg-gray-100 text-gray-700"}`}>
+                      {(question.difficulty || 'General').charAt(0).toUpperCase() + (question.difficulty || 'general').slice(1)}
                     </span>
                     <Button
                       variant={flagged.has(currentQuestion) ? "default" : "outline"}
@@ -294,7 +298,7 @@ export default function PracticeTest() {
                 {question.type === "MCQ" ? (
                   <RadioGroup value={currentAnswer?.toString()} onValueChange={(value) => handleAnswer(value)}>
                     <div className="space-y-3">
-                      {question.options?.map((option, index) => (
+                      {question.options?.map((option: string, index: number) => (
                         <motion.div
                           key={index}
                           whileHover={{ scale: 1.01 }}

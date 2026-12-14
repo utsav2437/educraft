@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Button } from "./ui/button";
 import { ScrollArea } from "./ui/scroll-area";
 import { Badge } from "./ui/badge";
+import { apiUrl } from "../lib/api";
 
 const mockTranscript = `Welcome to this comprehensive guide on Machine Learning fundamentals. Today we'll explore the core concepts that form the foundation of modern AI systems.
 
@@ -57,6 +58,9 @@ export default function TranscriptConcepts() {
   const [selectedTopic, setSelectedTopic] = useState<number | null>(null);
   const paragraphRefs = useRef<(HTMLParagraphElement | null)[]>([]);
 
+  const [questions, setQuestions] = useState<any[]>([]);
+  const [isGenerating, setIsGenerating] = useState(false);
+
   const highlightedTranscript = actualTranscript.split('\n\n').map((paragraph: string, index: number) => {
     let highlightedText = paragraph;
 
@@ -80,8 +84,36 @@ export default function TranscriptConcepts() {
     );
   });
 
-  const handleGenerateQuestions = () => {
-    navigate("/questions");
+  const handleGenerateQuestions = async () => {
+    setIsGenerating(true);
+    try {
+      const res = await fetch(apiUrl("/questions"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: actualTranscript })
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        alert("Error: " + (data.detail || data.error || "Unknown server error"));
+        return;
+      }
+
+      let parsedQuestions = typeof data.questions === "string" 
+        ? JSON.parse(data.questions) 
+        : data.questions;
+
+      if (parsedQuestions && parsedQuestions.questions) {
+        parsedQuestions = parsedQuestions.questions;
+      }
+
+      setQuestions(parsedQuestions);
+    } catch (e: any) {
+      console.error(e);
+      alert("Error generating questions: " + e.message);
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
   return (
@@ -220,38 +252,80 @@ export default function TranscriptConcepts() {
           </motion.div>
         </div>
 
-        {/* Generate Questions Button */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.6 }}
-        >
-          <Card className="bg-gradient-to-br from-green-500 to-emerald-600 text-white border-0">
-            <CardContent className="p-6">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-4">
-                  <div className="w-12 h-12 bg-white/20 rounded-lg flex items-center justify-center">
-                    <Sparkles className="text-white" size={24} />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-lg">Ready to Generate Questions?</h3>
-                    <p className="text-green-100 text-sm">
-                      We'll create practice questions based on the identified concepts
-                    </p>
-                  </div>
+        {/* Questions Display */}
+        {questions && questions.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.2 }}
+            className="mb-8 space-y-4"
+          >
+            <h2 className="text-2xl font-bold text-gray-900 mb-4">Generated Quiz Questions</h2>
+            {questions.map((q, i) => (
+              <div key={i} className="p-4 border rounded-lg bg-white shadow-sm">
+                <div className="flex items-center gap-2 mb-3">
+                  <span className={`px-2 py-1 rounded text-xs font-bold text-white ${
+                    q.difficulty === 'Easy' ? 'bg-green-500' : 
+                    q.difficulty === 'Medium' ? 'bg-yellow-500' : 
+                    q.difficulty === 'Hard' ? 'bg-red-500' : 'bg-blue-500'
+                  }`}>
+                    {q.difficulty || "General"}
+                  </span>
+                  <strong className="text-blue-700">{q.type}</strong>
                 </div>
-                <Button
-                  size="lg"
-                  onClick={handleGenerateQuestions}
-                  className="bg-white text-green-600 hover:bg-gray-100"
-                >
-                  Generate Questions
-                  <ArrowRight className="ml-2" size={20} />
-                </Button>
+                <p className="mb-4 text-gray-800 font-medium">{q.question}</p>
+                {q.options && q.options.map((opt: string, j: number) => (
+                  <div key={j} className="block border p-2 mt-2 rounded bg-gray-50 text-left w-full text-sm text-gray-800">
+                    {opt}
+                  </div>
+                ))}
+                <p className="text-sm mt-4 text-green-700 font-medium">Answer: {q.answer}</p>
+                {q.explanation && <p className="text-sm mt-1 text-gray-600 italic">Explanation: {q.explanation}</p>}
               </div>
-            </CardContent>
-          </Card>
-        </motion.div>
+            ))}
+            <div className="flex justify-center mt-6">
+              <Button size="lg" className="bg-purple-600" onClick={() => navigate("/practice", { state: { questions } })}>
+                Take Practice Test
+              </Button>
+            </div>
+          </motion.div>
+        )}
+
+        {/* Generate Questions Button */}
+        {(!questions || questions.length === 0) && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.6 }}
+          >
+            <Card className="bg-gradient-to-br from-green-500 to-emerald-600 text-white border-0">
+              <CardContent className="p-6">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-4">
+                    <div className="w-12 h-12 bg-white/20 rounded-lg flex items-center justify-center">
+                      <Sparkles className="text-white" size={24} />
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-lg">Ready to Generate Questions?</h3>
+                      <p className="text-green-100 text-sm">
+                        We'll create practice questions based on the identified concepts
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    size="lg"
+                    onClick={handleGenerateQuestions}
+                    disabled={isGenerating}
+                    className="bg-white text-green-600 hover:bg-gray-100"
+                  >
+                    {isGenerating ? "Generating..." : "Generate Questions"}
+                    {!isGenerating && <ArrowRight className="ml-2" size={20} />}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </motion.div>
+        )}
       </motion.div>
     </div>
   );
