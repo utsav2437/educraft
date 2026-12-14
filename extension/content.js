@@ -252,11 +252,15 @@ function parseCaptionBody(body) {
 }
 
 let transcriptCapture = null;
+let lastCapturedText = "";
+let lastCapturedAt = 0;
 
 window.addEventListener("message", (event) => {
   if (event.source !== window) return;
   const data = event.data;
   if (!data || data.type !== "EC_TRANSCRIPT_DATA" || !data.text) return;
+  lastCapturedText = data.text;
+  lastCapturedAt = Date.now();
   if (transcriptCapture) {
     const resolve = transcriptCapture;
     transcriptCapture = null;
@@ -298,16 +302,25 @@ function transcriptKeywords(label) {
 function findTranscriptButton() {
   // Direct button under the description (most common)
   const direct = document.querySelector(
-    "ytd-video-description-transcript-section-renderer button"
+    "ytd-video-description-transcript-section-renderer button, ytd-video-description-transcript-section-renderer yt-button-shape button"
   );
   if (direct) return direct;
 
-  // Any visible button whose label mentions transcript
-  const candidates = Array.from(document.querySelectorAll("button, tp-yt-paper-item"));
+  // Any visible button/menu item whose label mentions transcript
+  const candidates = Array.from(
+    document.querySelectorAll(
+      "button, tp-yt-paper-item, ytd-button-renderer button, [role='button']"
+    )
+  );
   return (
     candidates.find((el) => {
-      const label = `${el.getAttribute("aria-label") || ""} ${el.textContent || ""}`;
-      return transcriptKeywords(label) && el.offsetParent !== null;
+      const text = (el.textContent || "").trim();
+      const label = `${el.getAttribute("aria-label") || ""} ${text}`;
+      return (
+        transcriptKeywords(label) &&
+        text.length < 80 &&
+        el.getClientRects().length > 0
+      );
     }) || null
   );
 }
@@ -353,13 +366,19 @@ function closeTranscriptPanel() {
   } catch {}
 }
 
+function transcriptPanelOpen() {
+  return document.querySelector(
+    "ytd-engagement-panel-section-list-renderer[target-id*='transcript'][visibility='ENGAGEMENT_PANEL_VISIBILITY_EXPANDED']"
+  );
+}
+
 async function getTranscriptFromPanel() {
   // 1) Segments already rendered on the page?
   let text = transcriptTextFromSegments();
   if (text) return text;
 
   // 2) A transcript panel already open with readable text?
-  const openPanel = findTranscriptPanel();
+  const openPanel = transcriptPanelOpen() || findTranscriptPanel();
   if (openPanel) {
     text = transcriptTextFromPanel(openPanel);
     if (text) return text;
@@ -367,9 +386,9 @@ async function getTranscriptFromPanel() {
 
   // 3) Expand the description so the "Show transcript" button exists.
   const expandBtn = document.querySelector(
-    "tp-yt-paper-button#expand, ytd-text-inline-expander #expand, #expand"
+    "ytd-watch-metadata #expand, ytd-text-inline-expander #expand, tp-yt-paper-button#expand"
   );
-  if (expandBtn && expandBtn.offsetParent !== null) {
+  if (expandBtn && expandBtn.getClientRects().length > 0) {
     expandBtn.click();
     await sleep(400);
   }
@@ -386,13 +405,37 @@ async function getTranscriptFromPanel() {
       btn = findTranscriptButton();
     }
   }
-  if (!btn) throw new Error("the transcript panel button was not found.");
 
-  // 4) Click and capture YouTube's own get_transcript network response.
+  const injectedOK = document.documentElement.dataset.ecInjected === "1";
+  const diagnostics = (clickedLabel) =>
+    [
+      `injected=${injectedOK ? "yes" : "no"}`,
+      `segments=${document.querySelectorAll("ytd-transcript-segment-renderer").length}`,
+      `panel=${findTranscriptPanel() ? "present" : "missing"}`,
+      `clicked=${clickedLabel || "none"}`,
+    ].join(", ");
+
+  if (!btn) {
+    throw new Error(
+      "the transcript panel button was not found (" + diagnostics("") + ")."
+    );
+  }
+
+  const label = (btn.getAttribute("aria-label") || btn.textContent || btn.tagName)
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 40);
+
+  // 4) Click and capture YouTube's own get_transcript/timedtext response.
   const captured = waitForCapturedTranscript(12000);
-  btn.click();
+  try {
+    btn.click();
+  } catch {}
 
   text = await captured;
+  if (!text && lastCapturedText && Date.now() - lastCapturedAt < 20000) {
+    text = lastCapturedText;
+  }
   if (text) {
     closeTranscriptPanel();
     return text;
@@ -417,7 +460,12 @@ async function getTranscriptFromPanel() {
   }
 
   closeTranscriptPanel();
-  throw new Error("the transcript panel did not load.");
+  const hint = injectedOK
+    ? ""
+    : " The page needs a fresh load: close this YouTube tab, reopen the video, and retry.";
+  throw new Error(
+    "the transcript panel did not load (" + diagnostics(label) + ")." + hint
+  );
 }
 
 async function extractTranscriptFromPage(videoId) {
@@ -482,6 +530,8 @@ button.onclick = async () => {
 
   button.disabled = true;
   button.style.opacity = "0.8";
+  lastCapturedText = "";
+  lastCapturedAt = 0;
 
   if (!chrome.runtime?.id) {
     console.error("Extension context invalidated. Please refresh the page manually.");
