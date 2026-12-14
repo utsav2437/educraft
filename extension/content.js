@@ -211,6 +211,163 @@ async function getCaptionsFromWatchPage(videoId) {
   }
 }
 
+function captionUrls(baseUrl) {
+  const base = baseUrl
+    .replace(/&fmt=[^&]*/g, "")
+    .replace(/\?fmt=[^&]*/g, "?");
+  const sep = base.includes("?") ? "&" : "?";
+  return [`${base}${sep}fmt=json3`, `${base}${sep}fmt=srv3`, `${base}${sep}fmt=vtt`];
+}
+
+function parseCaptionBody(body) {
+  const trimmed = (body || "").trim();
+  if (!trimmed) return "";
+
+  if (trimmed.startsWith("{")) {
+    try {
+      const data = JSON.parse(trimmed);
+      const text = (data.events || [])
+        .flatMap((ev) => (ev.segs || []).map((s) => (s.utf8 || "").trim()))
+        .filter(Boolean)
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (text) return text;
+    } catch {}
+  }
+
+  try {
+    const doc = new DOMParser().parseFromString(trimmed, "text/xml");
+    const nodes = Array.from(doc.querySelectorAll("text, p"));
+    const text = nodes
+      .map((n) => (n.textContent || "").trim())
+      .filter(Boolean)
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (text) return text;
+  } catch {}
+
+  return "";
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function transcriptKeywords(label) {
+  const l = (label || "").toLowerCase();
+  return (
+    l.includes("transcript") ||
+    l.includes("transcripción") ||
+    l.includes("transkript") ||
+    l.includes("transcription") ||
+    l.includes("字幕") ||
+    l.includes("ट्रांसक्रिप्ट") ||
+    l.includes("النص") ||
+    l.includes("자막")
+  );
+}
+
+function findTranscriptButton() {
+  // Direct button under the description (most common)
+  const direct = document.querySelector(
+    "ytd-video-description-transcript-section-renderer button"
+  );
+  if (direct) return direct;
+
+  // Any visible button/menu item whose label mentions transcript
+  const candidates = Array.from(
+    document.querySelectorAll("button, tp-yt-paper-item, ytd-menu-service-item-renderer")
+  );
+  return (
+    candidates.find((el) => {
+      const label = `${el.getAttribute("aria-label") || ""} ${el.textContent || ""}`;
+      return transcriptKeywords(label) && (el.offsetParent !== null || el.tagName === "BUTTON");
+    }) || null
+  );
+}
+
+async function getTranscriptFromPanel() {
+  // If the panel is already open, scrape it directly.
+  let segments = document.querySelectorAll("ytd-transcript-segment-renderer");
+  let opened = false;
+
+  if (segments.length === 0) {
+    // Expand the description first if it is collapsed.
+    const expandBtn = document.querySelector(
+      "tp-yt-paper-button#expand, ytd-text-inline-expander #expand, #expand"
+    );
+    if (expandBtn && expandBtn.offsetParent !== null) {
+      expandBtn.click();
+      await sleep(400);
+    }
+
+    let btn = findTranscriptButton();
+    if (!btn) {
+      // Try opening the "More actions" menu, then look again.
+      const moreBtn = document.querySelector(
+        "ytd-watch-metadata #top-row ytd-menu-renderer #button-shape button, ytd-menu-renderer #button-shape button"
+      );
+      if (moreBtn) {
+        moreBtn.click();
+        await sleep(400);
+        btn = findTranscriptButton();
+      }
+    }
+    if (!btn) throw new Error("the transcript panel button was not found.");
+
+    btn.click();
+    opened = true;
+
+    for (let i = 0; i < 25; i++) {
+      await sleep(300);
+      segments = document.querySelectorAll("ytd-transcript-segment-renderer");
+      if (segments.length > 0) break;
+    }
+  }
+
+  if (segments.length === 0) {
+    throw new Error("the transcript panel did not load.");
+  }
+
+  // Scroll the segment list to make lazy segments render.
+  const container =
+    document.querySelector("#segments-container") || segments[0].parentElement;
+  let previousCount = 0;
+  for (let i = 0; i < 40; i++) {
+    const currentCount = document.querySelectorAll("ytd-transcript-segment-renderer").length;
+    if (currentCount === previousCount && i > 2) break;
+    previousCount = currentCount;
+    if (container) container.scrollTop = container.scrollHeight;
+    await sleep(200);
+  }
+
+  const text = Array.from(document.querySelectorAll("ytd-transcript-segment-renderer"))
+    .map((el) => {
+      const segment = el.querySelector(".segment-text, yt-formatted-string.segment-text");
+      return (segment ? segment.textContent : el.textContent || "")
+        .replace(/\s+/g, " ")
+        .trim();
+    })
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (opened) {
+    try {
+      const closeBtn = document.querySelector(
+        "ytd-engagement-panel-section-list-renderer[target-id='engagement-panel-searchable-transcript'] #visibility-button button, ytd-transcript-renderer #close-button button"
+      );
+      if (closeBtn) closeBtn.click();
+    } catch {}
+  }
+
+  if (!text) throw new Error("the transcript panel was empty.");
+  return text;
+}
+
 async function extractTranscriptFromPage(videoId) {
   let tracks = await getCaptionsFromPageContext();
   if (!tracks || tracks.length === 0) {
@@ -220,38 +377,48 @@ async function extractTranscriptFromPage(videoId) {
     throw new Error("this video has no captions/subtitles available.");
   }
 
-  const track =
-    tracks.find((t) => String(t.languageCode || "").startsWith("en")) || tracks[0];
-  const captionUrl =
-    track.baseUrl + (track.baseUrl.includes("fmt=") ? "" : "&fmt=json3");
+  // Prefer English tracks, then any other language.
+  const ordered = [
+    ...tracks.filter((t) => String(t.languageCode || "").startsWith("en")),
+    ...tracks.filter((t) => !String(t.languageCode || "").startsWith("en")),
+  ];
 
-  const subRes = await fetch(captionUrl, { credentials: "include" });
-  if (!subRes.ok) {
-    throw new Error("YouTube refused the caption download (HTTP " + subRes.status + ").");
-  }
-  const body = (await subRes.text()).trim();
-
-  if (body.startsWith("{")) {
-    const data = JSON.parse(body);
-    const text = (data.events || [])
-      .flatMap((ev) => (ev.segs || []).map((s) => (s.utf8 || "").trim()))
-      .filter(Boolean)
-      .join(" ")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (text) return text;
-  } else {
-    const doc = new DOMParser().parseFromString(body, "text/xml");
-    const text = Array.from(doc.querySelectorAll("text"))
-      .map((n) => (n.textContent || "").trim())
-      .filter(Boolean)
-      .join(" ")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (text) return text;
+  for (const track of ordered) {
+    if (!track.baseUrl) continue;
+    for (const url of captionUrls(track.baseUrl)) {
+      try {
+        const res = await fetch(url, { credentials: "include" });
+        if (!res.ok) continue;
+        const text = parseCaptionBody(await res.text());
+        if (text) return text;
+      } catch {}
+    }
   }
 
-  throw new Error("the caption track was empty.");
+  // Last resort: refetch the watch page for a fresh caption URL and retry.
+  const freshTracks = await getCaptionsFromWatchPage(videoId);
+  for (const track of freshTracks) {
+    if (!track.baseUrl) continue;
+    for (const url of captionUrls(track.baseUrl)) {
+      try {
+        const res = await fetch(url, { credentials: "include" });
+        if (!res.ok) continue;
+        const text = parseCaptionBody(await res.text());
+        if (text) return text;
+      } catch {}
+    }
+  }
+
+  // Last resort: scrape YouTube's own transcript panel (uses the page session).
+  try {
+    return await getTranscriptFromPanel();
+  } catch (panelErr) {
+    throw new Error(
+      "YouTube returned empty captions and the transcript panel fallback failed (" +
+        (panelErr && panelErr.message ? panelErr.message : panelErr) +
+        "). Try a different video or reload the page."
+    );
+  }
 }
 
 button.onclick = async () => {
