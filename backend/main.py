@@ -8,12 +8,17 @@ import json
 import re
 import html
 from dotenv import load_dotenv
-from langchain_text_splitters import CharacterTextSplitter
-from langchain_community.vectorstores import Chroma
 try:
-    from langchain_community.embeddings import OpenAIEmbeddings
+    from langchain_text_splitters import CharacterTextSplitter
+    from langchain_community.vectorstores import Chroma
+    try:
+        from langchain_community.embeddings import OpenAIEmbeddings
+    except ImportError:
+        pass # In case they don't have openai installed yet
 except ImportError:
-    pass # In case they don't have openai installed yet
+    # Optional RAG dependencies. Not needed for transcript/questions endpoints.
+    CharacterTextSplitter = None
+    Chroma = None
 
 # Load environment variables
 load_dotenv()
