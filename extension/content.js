@@ -152,32 +152,150 @@ function createQuizPanel(questions) {
   }, 100);
 }
 
-button.onclick = () => {
-  button.innerText = "Loading AI Quiz...";
-  button.style.opacity = "0.8";
-  button.disabled = true;
+function getVideoId(url) {
+  try {
+    const u = new URL(url);
+    if (u.hostname === "youtu.be") return u.pathname.slice(1).split("/")[0];
+    if (u.pathname.startsWith("/shorts/")) return u.pathname.split("/shorts/")[1].split("/")[0];
+    if (u.pathname.startsWith("/live/")) return u.pathname.split("/live/")[1].split("/")[0];
+    return u.searchParams.get("v");
+  } catch {
+    return null;
+  }
+}
 
-  const url = window.location.href.split("&")[0];
+function getCaptionsFromPageContext() {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (tracks) => {
+      if (done) return;
+      done = true;
+      window.removeEventListener("message", handler);
+      resolve(tracks || []);
+    };
+    const handler = (event) => {
+      if (event.source !== window) return;
+      if (!event.data || event.data.type !== "EC_CAPTIONS") return;
+      finish(event.data.tracks);
+    };
+    window.addEventListener("message", handler);
+
+    const script = document.createElement("script");
+    script.textContent = `(function () {
+      try {
+        var pr = window.ytInitialPlayerResponse;
+        var tracks = pr && pr.captions && pr.captions.playerCaptionsTracklistRenderer && pr.captions.playerCaptionsTracklistRenderer.captionTracks;
+        window.postMessage({ type: "EC_CAPTIONS", tracks: tracks || [] }, "*");
+      } catch (e) {
+        window.postMessage({ type: "EC_CAPTIONS", tracks: [] }, "*");
+      }
+    })();`;
+    (document.head || document.documentElement).appendChild(script);
+    script.remove();
+    setTimeout(() => finish([]), 2000);
+  });
+}
+
+async function getCaptionsFromWatchPage(videoId) {
+  const res = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`, {
+    credentials: "include",
+  });
+  const pageHtml = await res.text();
+  const match = pageHtml.match(/"captions":(\{.*?\}),"videoDetails"/);
+  if (!match) return [];
+  try {
+    const data = JSON.parse(match[1]);
+    return (data.playerCaptionsTracklistRenderer?.captionTracks) || [];
+  } catch {
+    return [];
+  }
+}
+
+async function extractTranscriptFromPage(videoId) {
+  let tracks = await getCaptionsFromPageContext();
+  if (!tracks || tracks.length === 0) {
+    tracks = await getCaptionsFromWatchPage(videoId);
+  }
+  if (!tracks || tracks.length === 0) {
+    throw new Error("this video has no captions/subtitles available.");
+  }
+
+  const track =
+    tracks.find((t) => String(t.languageCode || "").startsWith("en")) || tracks[0];
+  const captionUrl =
+    track.baseUrl + (track.baseUrl.includes("fmt=") ? "" : "&fmt=json3");
+
+  const subRes = await fetch(captionUrl, { credentials: "include" });
+  if (!subRes.ok) {
+    throw new Error("YouTube refused the caption download (HTTP " + subRes.status + ").");
+  }
+  const body = (await subRes.text()).trim();
+
+  if (body.startsWith("{")) {
+    const data = JSON.parse(body);
+    const text = (data.events || [])
+      .flatMap((ev) => (ev.segs || []).map((s) => (s.utf8 || "").trim()))
+      .filter(Boolean)
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (text) return text;
+  } else {
+    const doc = new DOMParser().parseFromString(body, "text/xml");
+    const text = Array.from(doc.querySelectorAll("text"))
+      .map((n) => (n.textContent || "").trim())
+      .filter(Boolean)
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (text) return text;
+  }
+
+  throw new Error("the caption track was empty.");
+}
+
+button.onclick = async () => {
+  const resetButton = () => {
+    button.innerText = "Generate Quiz";
+    button.style.opacity = "1";
+    button.disabled = false;
+  };
+
+  button.disabled = true;
+  button.style.opacity = "0.8";
 
   if (!chrome.runtime?.id) {
     console.error("Extension context invalidated. Please refresh the page manually.");
     alert("The EduCraft extension was updated or reloaded in the background. Please refresh this YouTube page manually to continue generating quizzes.");
-    button.innerText = "Generate Quiz";
-    button.style.opacity = "1";
-    button.disabled = false;
+    resetButton();
     return;
   }
 
+  const videoId = getVideoId(window.location.href);
+  if (!videoId) {
+    alert("Open a YouTube video page to generate a quiz.");
+    resetButton();
+    return;
+  }
+
+  let transcript;
+  try {
+    button.innerText = "Extracting transcript...";
+    transcript = await extractTranscriptFromPage(videoId);
+  } catch (err) {
+    console.error("Transcript extraction failed:", err);
+    alert("Could not extract transcript: " + (err && err.message ? err.message : err));
+    resetButton();
+    return;
+  }
+
+  button.innerText = "Generating AI Quiz...";
+
   try {
     chrome.runtime.sendMessage(
-      {
-        type: "GET_QUIZ",
-        url: url,
-      },
+      { type: "GET_QUESTIONS", text: transcript },
       (response) => {
-        button.innerText = "Generate Quiz";
-        button.style.opacity = "1";
-        button.disabled = false;
+        resetButton();
 
         if (chrome.runtime.lastError) {
           console.error("Runtime error:", chrome.runtime.lastError.message);
@@ -196,25 +314,26 @@ button.onclick = () => {
         }
 
         try {
-            let questions =
-              typeof response.questions === "string"
-                ? JSON.parse(response.questions)
-                : response.questions;
+          let questions =
+            typeof response.questions === "string"
+              ? JSON.parse(response.questions)
+              : response.questions;
 
-            if (questions && questions.questions) {
-                questions = questions.questions;
-            }
+          if (questions && questions.questions) {
+            questions = questions.questions;
+          }
 
-            createQuizPanel(questions);
+          createQuizPanel(questions);
         } catch (err) {
-            console.error("Parse Error:", err);
-            alert("Failed to parse questions.");
+          console.error("Parse Error:", err);
+          alert("Failed to parse questions.");
         }
       }
     );
   } catch (err) {
     console.error("SendMessage failed:", err);
     alert("Extension crashed. Please refresh.");
+    resetButton();
   }
 };
 

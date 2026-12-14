@@ -1,9 +1,9 @@
-﻿// For local development use localhost.
-// For public release, set this to your deployed backend HTTPS URL (e.g. "https://your-app.onrender.com").
+﻿// Production backend (Vercel). Localhost kept for local development;
+// both serve the same routes under /api.
 const API_BASES = [
+  "https://educraft-six.vercel.app",
   "http://127.0.0.1:8000",
   "http://localhost:8000",
-  // "https://YOUR-DEPLOYED-BACKEND.example.com",
 ];
 
 async function postJSON(path, body) {
@@ -34,17 +34,10 @@ async function postJSON(path, body) {
 }
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (request.type === "GET_QUIZ") {
+  if (request.type === "GET_QUESTIONS") {
     (async () => {
       try {
-        const transcriptRes = await postJSON("/transcript", { url: request.url });
-        const tData = transcriptRes.data;
-        if (!transcriptRes.ok || tData.error || tData.detail) {
-          sendResponse({ error: tData.error || tData.detail || "Transcript Fetch Failed" });
-          return;
-        }
-
-        const questionsRes = await postJSON("/questions", { text: tData.transcript });
+        const questionsRes = await postJSON("/api/questions", { text: request.text });
         const qData = questionsRes.data;
         if (!questionsRes.ok || qData.error || qData.detail) {
           sendResponse({ error: qData.error || qData.detail || "Questions Fetch Failed" });
@@ -57,9 +50,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         if (msg.toLowerCase().includes("failed to fetch")) {
           sendResponse({
             error:
-              "Cannot reach the EduCraft backend. Start it and try again:\n\n" +
-              "1. Open a terminal in the backend folder\n" +
-              "2. Run: python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000",
+              "Cannot reach the EduCraft quiz server. Check your internet connection and try again.",
           });
         } else {
           sendResponse({ error: "API Error: " + msg });
