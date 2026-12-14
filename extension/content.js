@@ -251,8 +251,34 @@ function parseCaptionBody(body) {
   return "";
 }
 
+let transcriptCapture = null;
+
+window.addEventListener("message", (event) => {
+  if (event.source !== window) return;
+  const data = event.data;
+  if (!data || data.type !== "EC_TRANSCRIPT_DATA" || !data.text) return;
+  if (transcriptCapture) {
+    const resolve = transcriptCapture;
+    transcriptCapture = null;
+    resolve(data.text);
+  }
+});
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function waitForCapturedTranscript(timeoutMs) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      transcriptCapture = null;
+      resolve("");
+    }, timeoutMs);
+    transcriptCapture = (text) => {
+      clearTimeout(timer);
+      resolve(text);
+    };
+  });
 }
 
 function transcriptKeywords(label) {
@@ -276,74 +302,20 @@ function findTranscriptButton() {
   );
   if (direct) return direct;
 
-  // Any visible button/menu item whose label mentions transcript
-  const candidates = Array.from(
-    document.querySelectorAll("button, tp-yt-paper-item, ytd-menu-service-item-renderer")
-  );
+  // Any visible button whose label mentions transcript
+  const candidates = Array.from(document.querySelectorAll("button, tp-yt-paper-item"));
   return (
     candidates.find((el) => {
       const label = `${el.getAttribute("aria-label") || ""} ${el.textContent || ""}`;
-      return transcriptKeywords(label) && (el.offsetParent !== null || el.tagName === "BUTTON");
+      return transcriptKeywords(label) && el.offsetParent !== null;
     }) || null
   );
 }
 
-async function getTranscriptFromPanel() {
-  // If the panel is already open, scrape it directly.
-  let segments = document.querySelectorAll("ytd-transcript-segment-renderer");
-  let opened = false;
-
-  if (segments.length === 0) {
-    // Expand the description first if it is collapsed.
-    const expandBtn = document.querySelector(
-      "tp-yt-paper-button#expand, ytd-text-inline-expander #expand, #expand"
-    );
-    if (expandBtn && expandBtn.offsetParent !== null) {
-      expandBtn.click();
-      await sleep(400);
-    }
-
-    let btn = findTranscriptButton();
-    if (!btn) {
-      // Try opening the "More actions" menu, then look again.
-      const moreBtn = document.querySelector(
-        "ytd-watch-metadata #top-row ytd-menu-renderer #button-shape button, ytd-menu-renderer #button-shape button"
-      );
-      if (moreBtn) {
-        moreBtn.click();
-        await sleep(400);
-        btn = findTranscriptButton();
-      }
-    }
-    if (!btn) throw new Error("the transcript panel button was not found.");
-
-    btn.click();
-    opened = true;
-
-    for (let i = 0; i < 25; i++) {
-      await sleep(300);
-      segments = document.querySelectorAll("ytd-transcript-segment-renderer");
-      if (segments.length > 0) break;
-    }
-  }
-
-  if (segments.length === 0) {
-    throw new Error("the transcript panel did not load.");
-  }
-
-  // Scroll the segment list to make lazy segments render.
-  const container =
-    document.querySelector("#segments-container") || segments[0].parentElement;
-  let previousCount = 0;
-  for (let i = 0; i < 40; i++) {
-    const currentCount = document.querySelectorAll("ytd-transcript-segment-renderer").length;
-    if (currentCount === previousCount && i > 2) break;
-    previousCount = currentCount;
-    if (container) container.scrollTop = container.scrollHeight;
-    await sleep(200);
-  }
-
-  const text = Array.from(document.querySelectorAll("ytd-transcript-segment-renderer"))
+function transcriptTextFromSegments() {
+  const nodes = document.querySelectorAll("ytd-transcript-segment-renderer");
+  if (nodes.length === 0) return "";
+  return Array.from(nodes)
     .map((el) => {
       const segment = el.querySelector(".segment-text, yt-formatted-string.segment-text");
       return (segment ? segment.textContent : el.textContent || "")
@@ -354,18 +326,98 @@ async function getTranscriptFromPanel() {
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
+}
 
-  if (opened) {
-    try {
-      const closeBtn = document.querySelector(
-        "ytd-engagement-panel-section-list-renderer[target-id='engagement-panel-searchable-transcript'] #visibility-button button, ytd-transcript-renderer #close-button button"
-      );
-      if (closeBtn) closeBtn.click();
-    } catch {}
+function transcriptTextFromPanel(panel) {
+  const lines = (panel.innerText || "")
+    .split("\n")
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .filter((line) => !/^\d{1,2}:\d{2}(:\d{2})?$/.test(line))
+    .filter((line) => !/^(transcript|search transcript)$/i.test(line));
+  return lines.join(" ").replace(/\s+/g, " ").trim();
+}
+
+function findTranscriptPanel() {
+  return document.querySelector(
+    "ytd-engagement-panel-section-list-renderer[target-id*='transcript'], ytd-transcript-renderer"
+  );
+}
+
+function closeTranscriptPanel() {
+  try {
+    const closeBtn = document.querySelector(
+      "ytd-engagement-panel-section-list-renderer[target-id*='transcript'] #visibility-button button, ytd-transcript-renderer #close-button button"
+    );
+    if (closeBtn) closeBtn.click();
+  } catch {}
+}
+
+async function getTranscriptFromPanel() {
+  // 1) Segments already rendered on the page?
+  let text = transcriptTextFromSegments();
+  if (text) return text;
+
+  // 2) A transcript panel already open with readable text?
+  const openPanel = findTranscriptPanel();
+  if (openPanel) {
+    text = transcriptTextFromPanel(openPanel);
+    if (text) return text;
   }
 
-  if (!text) throw new Error("the transcript panel was empty.");
-  return text;
+  // 3) Expand the description so the "Show transcript" button exists.
+  const expandBtn = document.querySelector(
+    "tp-yt-paper-button#expand, ytd-text-inline-expander #expand, #expand"
+  );
+  if (expandBtn && expandBtn.offsetParent !== null) {
+    expandBtn.click();
+    await sleep(400);
+  }
+
+  let btn = findTranscriptButton();
+  if (!btn) {
+    // Try opening the "More actions" menu, then look again.
+    const moreBtn = document.querySelector(
+      "ytd-watch-metadata #top-row ytd-menu-renderer #button-shape button, ytd-menu-renderer #button-shape button"
+    );
+    if (moreBtn) {
+      moreBtn.click();
+      await sleep(400);
+      btn = findTranscriptButton();
+    }
+  }
+  if (!btn) throw new Error("the transcript panel button was not found.");
+
+  // 4) Click and capture YouTube's own get_transcript network response.
+  const captured = waitForCapturedTranscript(12000);
+  btn.click();
+
+  text = await captured;
+  if (text) {
+    closeTranscriptPanel();
+    return text;
+  }
+
+  // 5) Fall back to reading rendered segments.
+  for (let i = 0; i < 30; i++) {
+    await sleep(300);
+    text = transcriptTextFromSegments();
+    if (text) {
+      closeTranscriptPanel();
+      return text;
+    }
+    const panel = findTranscriptPanel();
+    if (panel) {
+      text = transcriptTextFromPanel(panel);
+      if (text) {
+        closeTranscriptPanel();
+        return text;
+      }
+    }
+  }
+
+  closeTranscriptPanel();
+  throw new Error("the transcript panel did not load.");
 }
 
 async function extractTranscriptFromPage(videoId) {
