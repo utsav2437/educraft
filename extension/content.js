@@ -8,21 +8,228 @@ button.style.zIndex = "9999";
 button.style.padding = "10px";
 button.style.background = "red";
 button.style.color = "white";
+button.style.cursor = "pointer";
+button.style.border = "none";
+button.style.borderRadius = "5px";
 
 document.body.appendChild(button);
 
-button.onclick = async () => {
-  const url = window.location.href;
+function createQuizPanel(questions) {
+  const panel = document.createElement("div");
 
-  const res = await fetch("http://localhost:8000/transcript", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({ url })
+  panel.style.position = "fixed";
+  panel.style.top = "0";
+  panel.style.right = "0";
+  panel.style.width = "350px";
+  panel.style.height = "100%";
+  panel.style.background = "white";
+  panel.style.zIndex = "10000";
+  panel.style.padding = "15px";
+  panel.style.overflowY = "scroll";
+  panel.style.boxShadow = "-2px 0 10px rgba(0,0,0,0.2)";
+
+  panel.innerHTML = `<h2>Quiz 🚀</h2>`;
+
+  let userAnswers = {};
+
+  questions.forEach((q, i) => {
+    const div = document.createElement("div");
+    div.style.marginBottom = "10px";
+
+    div.innerHTML = `
+      <p style="margin-bottom:8px;"><strong>Q${i+1}: ${q.question}</strong></p>
+      ${
+        q.options
+          ? q.options.map((opt) => `
+            <button 
+              data-q="${i}" 
+              data-opt="${opt}" 
+              style="display:block;margin:5px 0;padding:5px;border:1px solid #ccc; width:100%; text-align:left; cursor:pointer;"
+            >
+              ${opt}
+            </button>
+          `).join("")
+          : ""
+      }
+    `;
+
+    panel.appendChild(div);
   });
 
-  const data = await res.json();
+  const submitBtn = document.createElement("button");
+  submitBtn.innerText = "Submit Quiz";
+  submitBtn.style.marginTop = "10px";
+  submitBtn.style.padding = "10px";
+  submitBtn.style.background = "blue";
+  submitBtn.style.color = "white";
+  submitBtn.style.width = "100%";
+  submitBtn.style.border = "none";
+  submitBtn.style.cursor = "pointer";
+  panel.appendChild(submitBtn);
+  
+  const resultsContainer = document.createElement("div");
+  panel.appendChild(resultsContainer);
 
-  alert("Transcript extracted! Now go to app to generate quiz 🚀");
+  const closeBtn = document.createElement("button");
+  closeBtn.id = "closeQuiz";
+  closeBtn.innerText = "Close ❌";
+  closeBtn.style.display = "block";
+  closeBtn.style.marginTop = "20px";
+  closeBtn.style.background = "red";
+  closeBtn.style.color = "white";
+  closeBtn.style.padding = "5px 10px";
+  closeBtn.style.border = "none";
+  closeBtn.style.cursor = "pointer";
+  panel.appendChild(closeBtn);
+
+  document.body.appendChild(panel);
+
+  panel.querySelectorAll("button[data-q]").forEach(btn => {
+    btn.onclick = () => {
+      const qIndex = btn.getAttribute("data-q");
+      const selected = btn.getAttribute("data-opt");
+
+      userAnswers[qIndex] = selected;
+
+      panel.querySelectorAll(`button[data-q='${qIndex}']`).forEach(b => {
+        b.style.background = "white";
+      });
+
+      btn.style.background = "lightgreen";
+    };
+  });
+
+  submitBtn.onclick = () => {
+    let score = 0;
+
+    const normalize = (v) => (v || "").toString().trim().toLowerCase();
+    const isAnswerCorrect = (userAns, correctAns) => {
+      const u = normalize(userAns);
+      const c = normalize(correctAns);
+      if (!u || !c) return false;
+      if (u === c) return true;
+      // Handle "A" vs "A) ..." / "A. ..." style mismatches
+      if (c.length === 1 && (u.startsWith(c + ")") || u.startsWith(c + ".") || u.startsWith(c + ":"))) return true;
+      if (u.length === 1 && (c.startsWith(u + ")") || c.startsWith(u + ".") || c.startsWith(u + ":"))) return true;
+      return false;
+    };
+
+    questions.forEach((q, i) => {
+      if (isAnswerCorrect(userAnswers[i], q.answer)) {
+        score++;
+      }
+    });
+
+    const resultDiv = document.createElement("div");
+    resultDiv.style.marginTop = "20px";
+    resultDiv.innerHTML = `<h3>Score: ${score}/${questions.length}</h3>`;
+
+    questions.forEach((q, i) => {
+      const correct = isAnswerCorrect(userAnswers[i], q.answer);
+      resultDiv.innerHTML += `
+        <p style="margin-bottom:10px; padding:10px; background:#f9f9f9; border-radius:5px;">
+          <strong>Q${i+1}:</strong> ${q.question}<br/>
+          <span style="color:green">✅ Correct: ${q.answer}</span><br/>
+          <span style="color:${correct ? 'green' : 'red'}">
+            ${correct ? '✔️' : '❌'} Yours: ${userAnswers[i] || "Not answered"}
+          </span>
+        </p>
+      `;
+    });
+
+    resultsContainer.innerHTML = "";
+    resultsContainer.appendChild(resultDiv);
+    
+    submitBtn.innerText = "Submitted!";
+    submitBtn.style.background = "gray";
+    submitBtn.disabled = true;
+  };
+
+  setTimeout(() => {
+    document.getElementById("closeQuiz").onclick = () => {
+      panel.remove();
+    };
+  }, 100);
+}
+
+button.onclick = () => {
+  button.innerText = "Loading AI Quiz...";
+  button.style.opacity = "0.8";
+  button.disabled = true;
+
+  const url = window.location.href.split("&")[0];
+
+  if (!chrome.runtime?.id) {
+    console.error("Extension context invalidated. Please refresh the page manually.");
+    alert("The EduCraft extension was updated or reloaded in the background. Please refresh this YouTube page manually to continue generating quizzes.");
+    button.innerText = "Generate Quiz";
+    button.style.opacity = "1";
+    button.disabled = false;
+    return;
+  }
+
+  try {
+    chrome.runtime.sendMessage(
+      {
+        type: "GET_QUIZ",
+        url: url,
+      },
+      (response) => {
+        button.innerText = "Generate Quiz";
+        button.style.opacity = "1";
+        button.disabled = false;
+
+        if (chrome.runtime.lastError) {
+          console.error("Runtime error:", chrome.runtime.lastError.message);
+          alert("Extension reloaded. Please refresh the page.");
+          return;
+        }
+
+        if (!response) {
+          alert("No response from extension. Please refresh the page and try again.");
+          return;
+        }
+
+        if (response.error) {
+          alert(response.error);
+          return;
+        }
+
+        try {
+            let questions =
+              typeof response.questions === "string"
+                ? JSON.parse(response.questions)
+                : response.questions;
+
+            if (questions && questions.questions) {
+                questions = questions.questions;
+            }
+
+            createQuizPanel(questions);
+        } catch (err) {
+            console.error("Parse Error:", err);
+            alert("Failed to parse questions.");
+        }
+      }
+    );
+  } catch (err) {
+    console.error("SendMessage failed:", err);
+    alert("Extension crashed. Please refresh.");
+  }
 };
+
+let lastUrl = location.href;
+
+new MutationObserver(() => {
+  const currentUrl = location.href;
+  if (currentUrl !== lastUrl) {
+    lastUrl = currentUrl;
+    console.log("YouTube navigation detected. Resetting quiz button state quietly.");
+
+    // Remove any currently open quiz panels to prevent overlap on the new video
+    const openPanel = document.getElementById("closeQuiz");
+    if (openPanel) {
+      openPanel.click();
+    }
+  }
+}).observe(document, { subtree: true, childList: true });
