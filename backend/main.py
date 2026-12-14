@@ -25,6 +25,7 @@ load_dotenv()
 
 # Initialize Gemini
 gemini_client = genai.Client(api_key=os.getenv("GEMINI_API_KEY", "YOUR_API_KEY"))
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 app = FastAPI()
 
@@ -54,6 +55,14 @@ class PerformanceData(BaseModel):
 @router.get("/")
 def home():
     return {"message": "Backend running 🚀"}
+
+@router.get("/health")
+def health():
+    return {
+        "version": "2026-12-14-1",
+        "model": GEMINI_MODEL,
+        "has_key": bool(os.getenv("GEMINI_API_KEY")),
+    }
 
 def get_video_id(url: str):
     if not url:
@@ -315,7 +324,7 @@ def extract_transcript(data: VideoInput):
 def extract_concepts(data: TextData):
     try:
         prompt = f"Extract key concepts from this text as a comma separated list:\n{data.text}"
-        response = gemini_client.models.generate_content(model='gemini-3.5-flash-lite', contents=prompt)
+        response = gemini_client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
         return {"concepts": response.text}
     except Exception as e:
         error_msg = str(e).lower()
@@ -359,7 +368,7 @@ def generate_questions(data: dict):
     {text}
     """
     try:
-        response = gemini_client.models.generate_content(model='gemini-3.5-flash-lite', contents=prompt)
+        response = gemini_client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
         text_resp = response.text
         
         # Extract json safely if wrapped in markdown
@@ -392,7 +401,7 @@ def generate_questions_rag(db):
     Include answers. Format as JSON array of objects with keys: id, question, difficulty, options (array), correct. Return raw JSON.
     """
     try:
-        response = gemini_client.models.generate_content(model='gemini-3.5-flash-lite', contents=prompt)
+        response = gemini_client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
         return {"questions": response.text}
     except Exception as e:
         return {"error": str(e)}
