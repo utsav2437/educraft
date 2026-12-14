@@ -1,10 +1,7 @@
-﻿// Production backend (Vercel). Localhost kept for local development;
-// both serve the same routes under /api.
-const API_BASES = [
-  "https://educraft-six.vercel.app",
-  "http://127.0.0.1:8000",
-  "http://localhost:8000",
-];
+﻿// Production backend (Vercel).
+// For local development, replace with "http://127.0.0.1:8000" and add it to
+// host_permissions in manifest.json.
+const API_BASES = ["https://educraft-six.vercel.app"];
 
 async function postJSON(path, body) {
   let lastError = null;

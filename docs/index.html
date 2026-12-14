@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Learn2Practice — Privacy Policy</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; max-width: 760px; margin: 40px auto; padding: 0 20px; line-height: 1.6; color: #1f2937; }
+    h1, h2 { color: #111827; }
+    code { background: #f3f4f6; padding: 2px 6px; border-radius: 4px; }
+    .muted { color: #6b7280; font-size: 0.9em; }
+  </style>
+</head>
+<body>
+  <h1>Privacy Policy — Learn2Practice (EduCraft)</h1>
+  <p class="muted">Effective date: December 14, 2026</p>
+
+  <p>Learn2Practice is a Chrome extension that generates AI practice quizzes from YouTube videos. This policy explains what data the extension handles and why.</p>
+
+  <h2>What the extension accesses</h2>
+  <ul>
+    <li><strong>YouTube page content:</strong> when you click “Generate Quiz”, the extension reads the current video page (video ID and its captions/transcript) from YouTube, using your existing browser session.</li>
+    <li><strong>No browsing history or activity tracking:</strong> the extension does not collect your history, keystrokes, or activity on other sites. It only operates on youtube.com pages and the extension’s quiz button.</li>
+  </ul>
+
+  <h2>What is sent to our server</h2>
+  <ul>
+    <li>The <strong>transcript text</strong> of the current video is sent to our backend at <code>educraft-six.vercel.app</code> solely to generate quiz questions using Google’s Gemini API.</li>
+    <li>The transcript is processed in memory to produce quiz questions. It is <strong>not stored</strong>, sold, or shared with third parties beyond the AI provider used for generation.</li>
+    <li>No account, name, email, or payment information is collected by the extension.</li>
+  </ul>
+
+  <h2>Permissions used</h2>
+  <ul>
+    <li><strong>youtube.com content script:</strong> required to display the “Generate Quiz” button and read the transcript of the video you are watching.</li>
+    <li><strong>Host permission for educraft-six.vercel.app:</strong> required to send the transcript to our quiz-generation backend.</li>
+  </ul>
+
+  <h2>Third-party services</h2>
+  <ul>
+    <li>Google Gemini API — generates quiz questions from the transcript. Subject to Google’s API terms.</li>
+    <li>Vercel — hosts the backend API.</li>
+  </ul>
+
+  <h2>Data retention</h2>
+  <p>Transcript text is processed transiently and is not stored on the server. Standard server logs (e.g., request timestamps) may exist for operational purposes and are not used to identify users.</p>
+
+  <h2>Changes</h2>
+  <p>If this policy changes, the updated version will be posted at this URL with a new effective date.</p>
+
+  <h2>Contact</h2>
+  <p>Questions? Contact: <strong>YOUR_EMAIL@example.com</strong></p>
+</body>
+</html>
