@@ -236,6 +236,26 @@ function parseCaptionBody(body) {
     } catch {}
   }
 
+  if (trimmed.startsWith("WEBVTT") || trimmed.includes("-->")) {
+    const lines = trimmed.split(/\r?\n/);
+    const out = [];
+    for (const line of lines) {
+      const t = line.trim();
+      if (
+        !t ||
+        /^WEBVTT/i.test(t) ||
+        /^\d+$/.test(t) ||
+        t.includes("-->") ||
+        /^(Kind|Language):/i.test(t)
+      ) {
+        continue;
+      }
+      out.push(t.replace(/<[^>]+>/g, ""));
+    }
+    const text = out.join(" ").replace(/\s+/g, " ").trim();
+    if (text) return text;
+  }
+
   try {
     const doc = new DOMParser().parseFromString(trimmed, "text/xml");
     const nodes = Array.from(doc.querySelectorAll("text, p"));
@@ -266,6 +286,15 @@ window.addEventListener("message", (event) => {
     transcriptCapture = null;
     resolve(data.text);
   }
+});
+
+let lastTranscriptNet = null;
+
+window.addEventListener("message", (event) => {
+  if (event.source !== window) return;
+  const data = event.data;
+  if (!data || data.type !== "EC_TRANSCRIPT_DEBUG") return;
+  lastTranscriptNet = data;
 });
 
 function sleep(ms) {
@@ -344,17 +373,33 @@ function transcriptTextFromSegments() {
 function transcriptTextFromPanel(panel) {
   const lines = (panel.innerText || "")
     .split("\n")
-    .map((line) => line.replace(/\s+/g, " ").trim())
+    .map((line) => line.replace(/♪/g, " ").replace(/\s+/g, " ").trim())
     .filter(Boolean)
     .filter((line) => !/^\d{1,2}:\d{2}(:\d{2})?$/.test(line))
-    .filter((line) => !/^(transcript|search transcript)$/i.test(line));
+    .filter((line) => !/^\d+\s+(second|minute|hour)s?$/i.test(line))
+    .filter((line) => !/^(transcript|search transcript|show transcript)$/i.test(line));
   return lines.join(" ").replace(/\s+/g, " ").trim();
 }
 
-function findTranscriptPanel() {
-  return document.querySelector(
-    "ytd-engagement-panel-section-list-renderer[target-id*='transcript'], ytd-transcript-renderer"
+function transcriptPanelCandidates() {
+  return Array.from(
+    document.querySelectorAll(
+      "ytd-engagement-panel-section-list-renderer[target-id*='transcript'], ytd-transcript-renderer"
+    )
   );
+}
+
+function findTranscriptPanel() {
+  return transcriptPanelCandidates()[0] || null;
+}
+
+function readAnyPanelText() {
+  let best = "";
+  for (const panel of transcriptPanelCandidates()) {
+    const text = transcriptTextFromPanel(panel);
+    if (text.length > best.length) best = text;
+  }
+  return best.length >= 30 ? best : "";
 }
 
 function closeTranscriptPanel() {
@@ -372,19 +417,62 @@ function transcriptPanelOpen() {
   );
 }
 
+function realClick(el) {
+  if (!el) return;
+  const opts = { bubbles: true, cancelable: true, view: window, button: 0 };
+  try {
+    el.dispatchEvent(new PointerEvent("pointerdown", opts));
+  } catch {}
+  try {
+    el.dispatchEvent(new MouseEvent("mousedown", opts));
+  } catch {}
+  try {
+    el.dispatchEvent(new PointerEvent("pointerup", opts));
+  } catch {}
+  try {
+    el.dispatchEvent(new MouseEvent("mouseup", opts));
+  } catch {}
+  try {
+    el.dispatchEvent(new MouseEvent("click", opts));
+  } catch {}
+}
+
+function transcriptCacheKey(videoId) {
+  return "ec_transcript_v2_" + videoId;
+}
+
+function readCachedTranscript(videoId) {
+  try {
+    const raw = localStorage.getItem(transcriptCacheKey(videoId));
+    if (!raw) return "";
+    const data = JSON.parse(raw);
+    if (!data || typeof data.t !== "string") return "";
+    if (Date.now() - (data.ts || 0) > 7 * 24 * 60 * 60 * 1000) return "";
+    return data.t;
+  } catch {
+    return "";
+  }
+}
+
+function writeCachedTranscript(videoId, text) {
+  try {
+    if (!text || text.length < 40) return;
+    localStorage.setItem(
+      transcriptCacheKey(videoId),
+      JSON.stringify({ t: text, ts: Date.now() })
+    );
+  } catch {}
+}
+
 async function getTranscriptFromPanel() {
-  // 1) Segments already rendered on the page?
+  // 1) Segments already rendered (older UI) or a readable panel (new UI).
   let text = transcriptTextFromSegments();
   if (text) return text;
 
-  // 2) A transcript panel already open with readable text?
-  const openPanel = transcriptPanelOpen() || findTranscriptPanel();
-  if (openPanel) {
-    text = transcriptTextFromPanel(openPanel);
-    if (text) return text;
-  }
+  text = readAnyPanelText();
+  if (text) return text;
 
-  // 3) Expand the description so the "Show transcript" button exists.
+  // 2) Expand the description so the "Show transcript" button exists.
   const expandBtn = document.querySelector(
     "ytd-watch-metadata #expand, ytd-text-inline-expander #expand, tp-yt-paper-button#expand"
   );
@@ -407,13 +495,25 @@ async function getTranscriptFromPanel() {
   }
 
   const injectedOK = document.documentElement.dataset.ecInjected === "1";
-  const diagnostics = (clickedLabel) =>
-    [
+  const netInfo = () =>
+    lastTranscriptNet
+      ? `net=${lastTranscriptNet.status || "?"}/${lastTranscriptNet.len || 0}${
+          lastTranscriptNet.ok ? " parsed" : " unparsed"
+        }`
+      : "net=none";
+  const diagnostics = (clickedLabel) => {
+    const panels = transcriptPanelCandidates();
+    const panelVis = panels.length
+      ? panels.map((p) => p.getAttribute("visibility") || "no-attr").join("|")
+      : "missing";
+    return [
       `injected=${injectedOK ? "yes" : "no"}`,
       `segments=${document.querySelectorAll("ytd-transcript-segment-renderer").length}`,
-      `panel=${findTranscriptPanel() ? "present" : "missing"}`,
+      `panel=${panelVis}`,
+      netInfo(),
       `clicked=${clickedLabel || "none"}`,
     ].join(", ");
+  };
 
   if (!btn) {
     throw new Error(
@@ -426,11 +526,9 @@ async function getTranscriptFromPanel() {
     .trim()
     .slice(0, 40);
 
-  // 4) Click and capture YouTube's own get_transcript/timedtext response.
+  // 3) Click; YouTube fetches the transcript from youtubei/v1/get_panel.
   const captured = waitForCapturedTranscript(12000);
-  try {
-    btn.click();
-  } catch {}
+  realClick(btn);
 
   text = await captured;
   if (!text && lastCapturedText && Date.now() - lastCapturedAt < 20000) {
@@ -441,21 +539,13 @@ async function getTranscriptFromPanel() {
     return text;
   }
 
-  // 5) Fall back to reading rendered segments.
-  for (let i = 0; i < 30; i++) {
-    await sleep(300);
-    text = transcriptTextFromSegments();
+  // 4) Poll rendered content (the panel may finish rendering after the request).
+  for (let i = 0; i < 20; i++) {
+    await sleep(400);
+    text = transcriptTextFromSegments() || readAnyPanelText();
     if (text) {
       closeTranscriptPanel();
       return text;
-    }
-    const panel = findTranscriptPanel();
-    if (panel) {
-      text = transcriptTextFromPanel(panel);
-      if (text) {
-        closeTranscriptPanel();
-        return text;
-      }
     }
   }
 
@@ -469,54 +559,55 @@ async function getTranscriptFromPanel() {
 }
 
 async function extractTranscriptFromPage(videoId) {
+  const cached = readCachedTranscript(videoId);
+  if (cached) return cached;
+
+  // If the user already opened the transcript panel manually, read it now.
+  const visiblePanelText = transcriptTextFromSegments() || readAnyPanelText();
+  if (visiblePanelText) {
+    writeCachedTranscript(videoId, visiblePanelText);
+    return visiblePanelText;
+  }
+
   let tracks = await getCaptionsFromPageContext();
   if (!tracks || tracks.length === 0) {
     tracks = await getCaptionsFromWatchPage(videoId);
   }
-  if (!tracks || tracks.length === 0) {
-    throw new Error("this video has no captions/subtitles available.");
-  }
 
-  // Prefer English tracks, then any other language.
+  // Direct caption files are usually empty now (YouTube requires a proof
+  // token), but the English tracks are cheap to try once.
   const ordered = [
-    ...tracks.filter((t) => String(t.languageCode || "").startsWith("en")),
-    ...tracks.filter((t) => !String(t.languageCode || "").startsWith("en")),
-  ];
+    ...(tracks || []).filter((t) => String(t.languageCode || "").startsWith("en")),
+    ...(tracks || []).filter((t) => !String(t.languageCode || "").startsWith("en")),
+  ].slice(0, 3);
 
   for (const track of ordered) {
     if (!track.baseUrl) continue;
-    for (const url of captionUrls(track.baseUrl)) {
+    for (const url of captionUrls(track.baseUrl).slice(0, 2)) {
       try {
         const res = await fetch(url, { credentials: "include" });
         if (!res.ok) continue;
         const text = parseCaptionBody(await res.text());
-        if (text) return text;
+        if (text) {
+          writeCachedTranscript(videoId, text);
+          return text;
+        }
       } catch {}
     }
   }
 
-  // Last resort: refetch the watch page for a fresh caption URL and retry.
-  const freshTracks = await getCaptionsFromWatchPage(videoId);
-  for (const track of freshTracks) {
-    if (!track.baseUrl) continue;
-    for (const url of captionUrls(track.baseUrl)) {
-      try {
-        const res = await fetch(url, { credentials: "include" });
-        if (!res.ok) continue;
-        const text = parseCaptionBody(await res.text());
-        if (text) return text;
-      } catch {}
-    }
-  }
-
-  // Last resort: scrape YouTube's own transcript panel (uses the page session).
+  // Primary path: click "Show transcript" and capture YouTube's own
+  // youtubei/v1/get_panel response (or read the rendered panel).
   try {
-    return await getTranscriptFromPanel();
+    const text = await getTranscriptFromPanel();
+    writeCachedTranscript(videoId, text);
+    return text;
   } catch (panelErr) {
+    const reason =
+      panelErr && panelErr.message ? panelErr.message : String(panelErr);
     throw new Error(
-      "YouTube returned empty captions and the transcript panel fallback failed (" +
-        (panelErr && panelErr.message ? panelErr.message : panelErr) +
-        "). Try a different video or reload the page."
+      reason +
+        " Manual fix: under the video click '...more', click 'Show transcript', wait until the text appears, then click Generate Quiz again."
     );
   }
 }
@@ -532,6 +623,7 @@ button.onclick = async () => {
   button.style.opacity = "0.8";
   lastCapturedText = "";
   lastCapturedAt = 0;
+  lastTranscriptNet = null;
 
   if (!chrome.runtime?.id) {
     console.error("Extension context invalidated. Please refresh the page manually.");
