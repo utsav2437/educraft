@@ -38,7 +38,7 @@ English
 - No other data is collected; no history, analytics, or personal data.
 
 ## Privacy policy URL
-https://<YOUR-GITHUB-USERNAME>.github.io/educraft/   (after enabling GitHub Pages for /docs)
+https://utsav2437.github.io/educraft/
 
 ## Support / contact
 YOUR_EMAIL@example.com
